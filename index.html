@@ -44,7 +44,25 @@ tr.gt td:first-child{background:var(--head)}
 .empty{padding:60px 16px;text-align:center;color:var(--mute)}
 #drop{outline:2px dashed var(--acc);outline-offset:-8px}
 #msg{position:fixed;right:16px;bottom:16px;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:50}
+.cc{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:6px 0 14px}
+@media(max-width:900px){.cc{grid-template-columns:minmax(0,1fr)}}
+.cbox{border:1px solid var(--line);border-radius:8px;padding:8px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px;color:var(--mute)}
+.ctl select{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:3px 6px;font:inherit}
+.cw{position:relative;height:300px}
+.top{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:12px 0 0;align-items:start}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;border-top:3px solid var(--acc)}
+.kl{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.kv{font-size:24px;font-weight:700;margin:2px 0}
+.kd{font-size:12px;color:var(--mute)}.kd span{opacity:.8}
+.kd.up{color:#2e9d57}.kd.dn{color:#e04545}
+.kmeta{grid-column:1;color:var(--mute);font-size:12px;margin-top:6px}
+.mix{grid-column:2;grid-row:1/3}.mix .cw{height:210px}
+@media(max-width:900px){.mix{grid-column:1;grid-row:auto}}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
 <header>
@@ -52,6 +70,7 @@ tr.gt td:first-child{background:var(--head)}
   <nav>
     <button class="tab" data-v="daily">Daily</button>
     <button class="tab" data-v="weekly">Weekly</button>
+    <button class="tab" data-v="charts">📊 Charts</button>
   </nav>
   <span class="sp"></span>
   <span id="asof"></span>
@@ -81,7 +100,8 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const fmtDate=d=>{const s=String(d);return `${MON[+s.slice(4,6)-1]} ${+s.slice(6,8)}, ${s.slice(0,4)}`};
 
 // ---------- state ----------
-let DATA=null, GEN='', view=(location.hash.slice(1)==='weekly'?'weekly':'daily');
+const viewFromHash=()=>['weekly','charts'].includes(location.hash.slice(1))?location.hash.slice(1):'daily';
+let DATA=null, GEN='', view=viewFromHash(), gran='daily';
 const sel={sp:new Set(),sc:new Set(),mc:new Set(),app:new Set(),st:new Set(),wk:new Set()};
 let limit=Infinity;
 let metricsOn=new Set(METRICS.map(m=>m[0]));
@@ -253,13 +273,146 @@ function render(){
   $('#asof').textContent=GEN?'Data: '+GEN.replace('T',' ').replace(/\+00:00$/,'Z'):'';
   const main=$('#main');
   if(!DATA){main.innerHTML='<div class="empty" id="drop">No data loaded.<br>Click <b>📂 Upload CSV</b> and choose the SLA raw-data CSV.</div>';return}
-  const rows=filtered(),cfg=VIEWS[view];
+  const rows=filtered();
   if(!rows.length){main.innerHTML='<div class="empty">No rows match the filters.</div>';return}
+  document.body.classList.toggle('charts',view==='charts');
+  if(view==='charts'){
+    if(!window.Chart){main.innerHTML='<div class="empty">Charts need the Chart.js library (cdnjs.cloudflare.com), which could not be loaded.</div>';return}
+    const cfg=VIEWS[gran];LASTROWS=rows;LASTCFG=cfg;
+    main.innerHTML=`<div class="ctl" style="margin-top:12px"><b>View by</b>
+      <select data-g="1"><option value="daily"${gran==='daily'?' selected':''}>Daily</option><option value="weekly"${gran==='weekly'?' selected':''}>Weekly</option></select></div>
+      <div id="top" class="top"></div>`+
+      cfg.blocks.map(([title,idx])=>`<section><h2>${title.replace(/ (Daily|Weekly)$/,'')}</h2>${chartBox(idx)}</section>`).join('');
+    drawKpi();document.querySelectorAll('.cc').forEach(drawBlock);
+    return;
+  }
+  const cfg=VIEWS[view];
   main.innerHTML=cfg.blocks.map(([title,idx])=>`<section><h2>${title}</h2>${
     METRICS.filter(m=>metricsOn.has(m[0])).map(m=>`<h3>${m[1]}</h3>${table(rows,cfg,idx,m)}`).join('')}</section>`).join('');
 }
+
+// ---------- charts ----------
+let LASTROWS=null,LASTCFG=null;
+const CS={};
+const PAL=['#2874f0','#e8590c','#2f9e44','#9c36b5','#f08c00','#0c8599','#d6336c','#5f3dc4'];
+const chartBox=idx=>`<div class="cc" data-b="${idx}">
+  <div class="cbox"><div class="ctl"><b>Trend</b>
+    <select data-c="m">${METRICS.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select>
+    <select data-c="n"><option value="8">Top 8 by units</option><option value="all">All</option></select>
+    <label><input type="checkbox" data-c="h" checked> hide incomplete periods</label></div>
+    <div class="cw"><canvas></canvas></div></div>
+  <div class="cbox"><div class="ctl"><b>Compare on</b><select data-c="p"></select></div>
+    <div class="cw" data-bar><canvas></canvas></div></div></div>`;
+function aggAll(rows,cfg,dimIdx){
+  const all=[...new Set(rows.map(cfg.col))].sort((a,b)=>a-b);
+  const cols=all.slice(-limit),cs=new Set(cols);
+  const cells=new Map(),tot=new Map(),units=new Map();
+  for(const r of rows){
+    const c=cfg.col(r);if(!cs.has(c))continue;
+    const k=r[dimIdx];
+    let m1=cells.get(k);if(!m1){m1=new Map();cells.set(k,m1)}
+    let a=m1.get(c);if(!a){a=new Array(8).fill(0);m1.set(c,a)}
+    let t=tot.get(c);if(!t){t=new Array(8).fill(0);tot.set(c,t)}
+    for(let j=0;j<8;j++){a[j]+=r[R.v+j];t[j]+=r[R.v+j]}
+    units.set(k,(units.get(k)||0)+r[R.v+1]);
+  }
+  return {cols,cells,tot,units};
+}
+// "complete" = D8% has reached ~normal level (recent periods are still maturing and would drag lines down)
+function completeCols(A){
+  const d8=c=>{const t=A.tot.get(c);return t[1]?t[7]/t[1]:0};
+  const sorted=A.cols.map(d8).sort((a,b)=>a-b);
+  const ref=sorted.length?sorted[Math.floor(.9*(sorted.length-1))]:0;
+  const okCols=A.cols.filter(c=>d8(c)>=.85*ref&&d8(c)>0);
+  const lastOk=okCols.length?okCols[okCols.length-1]:A.cols[A.cols.length-1];
+  return {okCols,lastOk};
+}
+function drawKpi(){
+  const el=$('#top');if(!el)return;
+  const cfg=LASTCFG,A=aggAll(LASTROWS,cfg,R.st);
+  const {okCols,lastOk}=completeCols(A);
+  const i=okCols.indexOf(lastOk),prev=i>0?okCols[i-1]:null;
+  const M=k=>METRICS.find(m=>m[0]===k);
+  const val=(c,k)=>c==null?null:metricVal(M(k),A.tot.get(c));
+  const items=[['Avg SLA (days)','SLA','down'],['D2 %','D2','up'],['D4 %','D4','up'],['D6 %','D6','up'],['D8 %','D8','up']];
+  const cards=items.map(([l,k,good])=>{
+    const v=val(lastOk,k),p=val(prev,k),d=v!=null&&p!=null?v-p:null;
+    const sfx=k==='SLA'?'':'%';
+    const cls=d==null||Math.abs(d)<.05?'':((good==='up')===(d>0)?'up':'dn');
+    return `<div class="kpi"><div class="kl">${l}</div><div class="kv">${v==null?'–':v.toFixed(1)+sfx}</div>
+      <div class="kd ${cls}">${d==null?'':(d>0?'▲ ':'▼ ')+Math.abs(d).toFixed(1)+(k==='SLA'?' d':' pp')} <span>vs ${prev?cfg.label(prev):'–'}</span></div></div>`}).join('');
+  const u=A.tot.get(lastOk)?A.tot.get(lastOk)[1]:0,pu=prev?A.tot.get(prev)[1]:0;
+  const ud=pu?(u-pu)/pu*100:null;
+  el.innerHTML=`<div class="kpis">${cards}<div class="kpi"><div class="kl">Units</div>
+    <div class="kv">${new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(u)}</div>
+    <div class="kd">${ud==null?'':(ud>0?'▲ ':'▼ ')+Math.abs(ud).toFixed(1)+'%'} <span>vs ${prev?cfg.label(prev):'–'}</span></div></div></div>
+    <div class="kmeta">Latest complete ${cfg.label(lastOk)} — newer periods are still maturing</div>
+    <div class="cbox mix"><div class="ctl"><b>Units mix by service type</b></div><div class="cw"><canvas></canvas></div></div>`;
+  const names=[...A.cells.keys()].sort((a,b)=>A.units.get(b)-A.units.get(a));
+  const cs=getComputedStyle(document.documentElement);
+  Chart.defaults.color=cs.getPropertyValue('--mute').trim();
+  if(el._c)el._c.destroy();
+  el._c=new Chart(el.querySelector('canvas'),{type:'doughnut',data:{labels:names,datasets:[{
+    data:names.map(n=>{const a=A.cells.get(n).get(lastOk);return a?a[1]:0}),
+    backgroundColor:names.map((_,j)=>PAL[j%PAL.length]),borderColor:cs.getPropertyValue('--card').trim()}]},
+    options:{responsive:true,maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'right',labels:{boxWidth:10}}}}});
+}
+function drawBlock(box){
+  const idx=+box.dataset.b;
+  const st=CS[idx]||(CS[idx]={m:'SLA',n:8,h:true,p:null});
+  const m=METRICS.find(x=>x[0]===st.m),cfg=LASTCFG;
+  const A=aggAll(LASTROWS,cfg,idx);
+  const {lastOk}=completeCols(A);
+  const cs=getComputedStyle(document.documentElement);
+  Chart.defaults.color=cs.getPropertyValue('--mute').trim();
+  Chart.defaults.borderColor=cs.getPropertyValue('--line').trim();
+  const pct=m[2]===null?'':'%';
+  (box._c||[]).forEach(c=>c.destroy());box._c=[];
+  // controls
+  box.querySelector('[data-c=m]').value=st.m;
+  box.querySelector('[data-c=n]').value=String(st.n);
+  box.querySelector('[data-c=h]').checked=st.h;
+  const sp=box.querySelector('[data-c=p]');
+  if(!A.cols.includes(st.p))st.p=lastOk;
+  sp.innerHTML=[...A.cols].reverse().map(c=>`<option value="${c}"${c===st.p?' selected':''}>${cfg.label(c)}</option>`).join('');
+  // trend
+  const tc=st.h?A.cols.filter(c=>c<=lastOk):A.cols;
+  let names=[...A.cells.keys()].sort((a,b)=>A.units.get(b)-A.units.get(a));
+  if(st.n!=='all')names=names.slice(0,+st.n);
+  const ds=names.map((n,i)=>({label:n,borderColor:PAL[i%PAL.length],backgroundColor:PAL[i%PAL.length],
+    borderWidth:1.8,pointRadius:0,pointHitRadius:8,tension:.2,spanGaps:true,
+    data:tc.map(c=>{const a=A.cells.get(n).get(c);return a?metricVal(m,a):null})}));
+  ds.push({label:'Grand total',borderColor:'#868e96',backgroundColor:'#868e96',borderDash:[6,4],borderWidth:2.4,
+    pointRadius:0,pointHitRadius:8,tension:.2,data:tc.map(c=>metricVal(m,A.tot.get(c)))});
+  const fmtv=v=>v==null?'–':v.toFixed(1)+pct;
+  box._c.push(new Chart(box.querySelector('.cw canvas'),{type:'line',data:{labels:tc.map(cfg.label),datasets:ds},options:{
+    responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+    plugins:{legend:{position:'bottom',labels:{boxWidth:10}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmtv(c.parsed.y)}`}}},
+    scales:{x:{grid:{display:false},ticks:{maxTicksLimit:12,maxRotation:0}},y:{beginAtZero:true,ticks:{callback:v=>v+pct}}}}}));
+  // ranked bars for chosen period
+  const rowsB=[...A.cells.keys()].map(n=>[n,A.cells.get(n).get(st.p)]).filter(x=>x[1]&&x[1][1]>0)
+    .map(([n,a])=>[n,metricVal(m,a),a[1]]).sort((a,b)=>b[1]-a[1]);
+  const bw=box.querySelector('[data-bar]');
+  bw.style.height=Math.max(240,rowsB.length*22+50)+'px';
+  box._c.push(new Chart(bw.querySelector('canvas'),{type:'bar',data:{labels:rowsB.map(x=>x[0]),
+    datasets:[{data:rowsB.map(x=>x[1]),backgroundColor:cs.getPropertyValue('--acc').trim(),borderRadius:3}]},options:{
+    indexAxis:'y',responsive:true,maintainAspectRatio:false,
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${m[0]}: ${fmtv(c.parsed.x)}`,afterLabel:c=>'Units: '+rowsB[c.dataIndex][2].toLocaleString()}}},
+    scales:{x:{beginAtZero:true,ticks:{callback:v=>v+pct}},y:{grid:{display:false},ticks:{autoSkip:false}}}}}));
+}
+$('#main').addEventListener('change',e=>{
+  const c=e.target.dataset.c;if(!c)return;
+  const box=e.target.closest('.cc'),st=CS[+box.dataset.b];
+  const v=e.target.value;
+  if(c==='h')st.h=e.target.checked;
+  else if(c==='n')st.n=v==='all'?'all':+v;
+  else if(c==='p')st.p=+v;
+  else st.m=v;
+  drawBlock(box);
+});
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{view=t.dataset.v;location.hash=view;render()});
-addEventListener('hashchange',()=>{view=location.hash.slice(1)==='weekly'?'weekly':'daily';render()});
+addEventListener('hashchange',()=>{view=viewFromHash();render()});
+$('#main').addEventListener('change',e=>{if(e.target.dataset.g){gran=e.target.value;render()}});
 // drag & drop
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f){$('#file').files=e.dataTransfer.files;$('#file').onchange({target:$('#file')})}});
