@@ -16,6 +16,11 @@ nav{display:flex;gap:4px}
 .tab.on{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
 .btn:hover,.tab:hover{border-color:var(--acc)}
 .sp{flex:1}
+.sheets{display:flex;flex-wrap:wrap;gap:4px;padding:8px 16px 0;background:var(--card);border-bottom:1px solid var(--line)}
+.sheet{border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;background:var(--head);color:var(--ink);padding:7px 14px;cursor:pointer;font:inherit;margin-bottom:-1px}
+.sheet:hover{color:var(--acc)}
+.sheet.on{background:var(--bg);color:var(--acc);font-weight:600;border-bottom:1px solid var(--bg)}
+h2.pt{font-size:16px;margin:14px 0 0}
 #asof{color:var(--mute);font-size:12px}
 .filters{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px;align-items:center}
 details.ms{position:relative}
@@ -70,10 +75,9 @@ tr.gt td:first-child{background:var(--head)}
 <body>
 <header>
   <h1>LS Speed Dashboard</h1>
-  <nav>
-    <button class="tab" data-v="daily">Daily</button>
-    <button class="tab" data-v="weekly">Weekly</button>
-    <button class="tab" data-v="charts">📊 Charts</button>
+  <nav id="per">
+    <button class="tab" data-p="daily">Daily</button>
+    <button class="tab" data-p="weekly">Weekly</button>
   </nav>
   <span class="sp"></span>
   <span id="asof"></span>
@@ -84,6 +88,7 @@ tr.gt td:first-child{background:var(--head)}
   <button class="btn" id="up" title="Preview a CSV in your browser only (not saved)">📂 Upload CSV</button>
   <input type="file" id="file" accept=".csv" hidden>
 </header>
+<div class="sheets" id="sheets"></div>
 <div class="filters" id="filters"></div>
 <div class="chips" id="chips"></div>
 <main id="main"></main>
@@ -129,7 +134,7 @@ const mv=(m,v)=>{const u=v[U];if(!u)return null;return m.kind==='avg'?v[m.i]/u:v
 const fmt=(m,x)=>x===null?'–':m.kind==='avg'?x.toFixed(1):x.toFixed(1)+'%';
 
 // ================= state =================
-let DATA=null,GEN='',MAN=null,LOCAL=false,view=viewFromHash(),gran='daily',limit=Infinity,histN=31;
+let DATA=null,GEN='',MAN=null,LOCAL=false,view='sheet',sheet='service_type_bucket',per='daily',gran='daily',limit=Infinity,histN=31;
 const SH=new Map();
 const sel={};            // filter selections keyed by dim / 'wk'
 let metricsOn=new Set(),openB=new Set(OPEN_DEFAULT);
@@ -138,13 +143,18 @@ const CS={};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const toast=t=>{const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',3500)};
-function viewFromHash(){const h=location.hash.slice(1);return ['weekly','charts'].includes(h)?h:'daily'}
 
 // ================= loading =================
 function adapt(s,d){
-  if(s.dims.join()===DIMS.join()&&s.meas.join()===MEAS.join())return s.rows.map(r=>[d,...r]);
-  const dm=DIMS.map(k=>s.dims.indexOf(k)),mm=MEAS.map(k=>s.meas.indexOf(k)),nd=s.dims.length;
-  return s.rows.map(r=>{const o=[d,r[0]];dm.forEach(i=>o.push(i<0?'NA':r[1+i]));mm.forEach(i=>o.push(i<0?0:r[1+nd+i]));return o});
+  // shard row = [week, ...dims (dictionary ids when s.dict exists), ...measures]
+  const nd=s.dims.length,same=s.dims.join()===DIMS.join()&&s.meas.join()===MEAS.join();
+  const dm=same?null:DIMS.map(k=>s.dims.indexOf(k)),mm=same?null:MEAS.map(k=>s.meas.indexOf(k));
+  const dec=(r,i)=>s.dict?s.dict[i][r[1+i]]:r[1+i];
+  return s.rows.map(r=>{
+    const o=[d,r[0]];
+    if(same){for(let i=0;i<nd;i++)o.push(dec(r,i));for(let j=1+nd;j<r.length;j++)o.push(r[j])}
+    else{dm.forEach(i=>o.push(i<0?'NA':dec(r,i)));mm.forEach(i=>o.push(i<0?0:r[1+nd+i]))}
+    return o});
 }
 async function loadShards(){
   const dates=histN==='all'?MAN.dates:MAN.dates.slice(-histN);
@@ -303,35 +313,47 @@ function table(A,cfg,label,m){
 }
 
 // ================= render =================
+const dimKeys=()=>[...BLOCK_ORDER.filter(k=>DIMS.includes(k)),...DIMS.filter(k=>!BLOCK_ORDER.includes(k))];
+function parseHash(){
+  const [a,b]=location.hash.slice(1).split('/');
+  if(a==='charts'){view='charts';return}
+  view='sheet';
+  if(a==='daily'||a==='weekly'){per=a;return}          // old links
+  if(a)sheet=a;
+  if(b==='daily'||b==='weekly')per=b;
+}
 function render(){
-  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v===view));
   $('#asof').textContent=GEN?'Data: '+GEN.replace('T',' ').replace(/(\+00:00|Z)$/,'Z'):'';
-  const main=$('#main');
+  const main=$('#main'),keys=DATA?dimKeys():[];
+  if(keys.length&&!keys.includes(sheet))sheet=keys[0];
+  $('#sheets').innerHTML=keys.map(k=>`<button class="sheet${view==='sheet'&&sheet===k?' on':''}" data-s="${k}">${esc(flabel(k))}</button>`).join('')
+    +(keys.length?`<button class="sheet${view==='charts'?' on':''}" data-s="charts">📊 Charts</button>`:'');
+  $('#per').style.display=view==='charts'?'none':'';
+  document.querySelectorAll('#per .tab').forEach(t=>t.classList.toggle('on',t.dataset.p===per));
   if(!DATA){main.innerHTML='<div class="empty">No data loaded.<br>Publish <b>data/index.json</b> to the repo, or click <b>📂 Upload CSV</b> to preview a file.</div>';return}
   const rows=filtered();
   if(!rows.length){main.innerHTML='<div class="empty">No rows match the filters.</div>';return}
-  const keys=[...BLOCK_ORDER.filter(k=>DIMS.includes(k)),...DIMS.filter(k=>!BLOCK_ORDER.includes(k))];
   LASTROWS=rows;
-  let head='';
   if(view==='charts'){
     if(!window.Chart){main.innerHTML='<div class="empty">Charts need the Chart.js library (cdnjs.cloudflare.com), which could not be loaded.</div>';return}
     LASTCFG=VIEWS[gran];
-    head=`<div class="ctl" style="margin-top:12px"><b>View by</b>
+    main.innerHTML=`<div class="ctl" style="margin-top:12px"><b>View by</b>
       <select data-g="1"><option value="daily"${gran==='daily'?' selected':''}>Daily</option><option value="weekly"${gran==='weekly'?' selected':''}>Weekly</option></select></div>
-      <div id="top" class="top"></div>`;
-  }else LASTCFG=VIEWS[view];
-  const sfx=view==='charts'?'':(view==='daily'?' — Daily':' — Weekly');
-  main.innerHTML=head+keys.map(k=>`<details class="blk" data-k="${k}"${openB.has(k)?' open':''}><summary>${flabel(k)}${sfx}</summary><div class="bc"></div></details>`).join('');
-  if(view==='charts')drawKpi();
-  main.querySelectorAll('details.blk[open]').forEach(fillBlock);
-}
-function fillBlock(det){
-  const k=det.dataset.k,bc=det.querySelector('.bc');
-  if(view==='charts'){bc.innerHTML=chartBox(k);drawBlock(bc.firstElementChild)}
-  else{
-    const A=aggAll(LASTROWS,LASTCFG,DX[k]);
-    bc.innerHTML=METRICS.filter(m=>metricsOn.has(m.id)).map(m=>`<h3>${m.label}</h3>${table(A,LASTCFG,flabel(k),m)}`).join('');
+      <div id="top" class="top"></div>`+
+      keys.map(k=>`<details class="blk" data-k="${k}"${openB.has(k)?' open':''}><summary>${flabel(k)}</summary><div class="bc"></div></details>`).join('');
+    drawKpi();
+    main.querySelectorAll('details.blk[open]').forEach(fillBlock);
+    return;
   }
+  // one sheet per breakdown
+  LASTCFG=VIEWS[per];
+  const A=aggAll(rows,LASTCFG,DX[sheet]);
+  main.innerHTML=`<h2 class="pt">${esc(flabel(sheet))} — ${per==='daily'?'Daily':'Weekly'}</h2>`+
+    METRICS.filter(m=>metricsOn.has(m.id)).map(m=>`<h3>${m.label}</h3>${table(A,LASTCFG,flabel(sheet),m)}`).join('');
+}
+function fillBlock(det){   // Charts page: one collapsible chart pair per breakdown
+  const k=det.dataset.k,bc=det.querySelector('.bc');
+  bc.innerHTML=chartBox(k);drawBlock(bc.firstElementChild);
 }
 $('#main').addEventListener('toggle',e=>{
   const det=e.target;if(!det.classList||!det.classList.contains('blk')||!DATA)return;
@@ -350,8 +372,9 @@ $('#main').addEventListener('change',e=>{
   else st.m=t.value;
   drawBlock(box);
 });
-document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{view=t.dataset.v;location.hash=view;render()});
-addEventListener('hashchange',()=>{view=viewFromHash();render()});
+$('#sheets').addEventListener('click',e=>{const s=e.target.dataset.s;if(s)location.hash=s==='charts'?'charts':`${s}/${per}`});
+$('#per').addEventListener('click',e=>{const p=e.target.dataset.p;if(p)location.hash=`${sheet}/${p}`});
+addEventListener('hashchange',()=>{parseHash();render()});
 
 // ================= charts =================
 const chartBox=k=>`<div class="cc" data-k="${k}">
@@ -444,6 +467,7 @@ function drawBlock(box){
 // drag & drop
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f){$('#file').files=e.dataTransfer.files;$('#file').onchange({target:$('#file')})}});
+parseHash();
 loadDefault();
 </script>
 </body>
