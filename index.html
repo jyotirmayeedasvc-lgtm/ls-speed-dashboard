@@ -26,12 +26,16 @@ details.ms>summary::after{content:" ▾";color:var(--mute)}
 .pop label{display:flex;gap:8px;padding:3px 6px;cursor:pointer;white-space:nowrap}
 .pop label:hover{background:var(--head)}
 .pop .clr{color:var(--acc);padding:3px 6px;cursor:pointer}
-.chips{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.chips{display:flex;gap:4px;flex-wrap:wrap;padding:0 16px 4px}
 .chip{border:1px solid var(--line);border-radius:99px;padding:3px 10px;cursor:pointer;color:var(--mute);background:var(--card)}
 .chip.on{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+select.btn{padding:5px 8px}
 main{padding:0 16px 40px}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:12px 0;padding:12px}
-h2{font-size:15px;margin:0 0 8px}
+details.blk{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:12px 0}
+details.blk>summary{cursor:pointer;padding:10px 12px;font-size:15px;font-weight:600;list-style:none}
+details.blk>summary::before{content:"▸ ";color:var(--mute)}
+details.blk[open]>summary::before{content:"▾ "}
+.bc{padding:0 12px 12px}
 h3{font-size:12px;margin:14px 0 4px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
 .tw{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
@@ -42,9 +46,8 @@ th:first-child{background:var(--head);z-index:2}
 tr.gt td{font-weight:700;background:var(--head)}
 tr.gt td:first-child{background:var(--head)}
 .empty{padding:60px 16px;text-align:center;color:var(--mute)}
-#drop{outline:2px dashed var(--acc);outline-offset:-8px}
 #msg{position:fixed;right:16px;bottom:16px;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:50}
-.cc{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:6px 0 14px}
+.cc{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:6px 0 4px}
 @media(max-width:900px){.cc{grid-template-columns:minmax(0,1fr)}}
 .cbox{border:1px solid var(--line);border-radius:8px;padding:8px}
 .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px;color:var(--mute)}
@@ -74,56 +77,112 @@ tr.gt td:first-child{background:var(--head)}
   </nav>
   <span class="sp"></span>
   <span id="asof"></span>
-  <button class="btn" id="up">📂 Upload CSV</button>
-  <button class="btn" id="exp" title="Download aggregated data.json">⬇ data.json</button>
-  <button class="btn" id="cfg" title="Set GitHub repo + token (one time)">⚙ GitHub Sync</button>
-  <button class="btn" id="pub" title="Save current data to the repo so everyone sees it">📤 Publish</button>
-  <input type="file" id="file" accept=".csv,.json" hidden>
+  <select id="hist" class="btn" title="How many dates to load">
+    <option value="15">Last 15 dates</option><option value="31" selected>Last 31 dates</option>
+    <option value="62">Last 62 dates</option><option value="93">Last 93 dates</option><option value="all">All dates</option>
+  </select>
+  <button class="btn" id="up" title="Preview a CSV in your browser only (not saved)">📂 Upload CSV</button>
+  <input type="file" id="file" accept=".csv" hidden>
 </header>
 <div class="filters" id="filters"></div>
+<div class="chips" id="chips"></div>
 <main id="main"></main>
 <div id="msg"></div>
 
 <script>
-// ---------- config ----------
-const NUMS=['sum_sla','total_units','d0_units','d1_units','d2_units','d4_units','d6_units','d8_units'];
-const DIMS=['service_profile','service_type_bucket','app_flag','mega_cat','analytic_super_category'];
-// row = [date, week, sp, st, app, mega, sc, ...8 nums]
-const R={date:0,week:1,sp:2,st:3,app:4,mc:5,sc:6,v:7};
-const FILTERS=[['sp','Service Profile'],['sc','Super Category'],['mc','Mega Cat'],['app','App/NApp Flag'],['st','Service Type'],['wk','Week']];
-const METRICS=[['SLA','SLA (avg days)',null],['D0','D0 %',2],['D1','D1 %',3],['D2','D2 %',4],['D4','D4 %',5],['D6','D6 %',6],['D8','D8 %',7]];
-const VIEWS={
-  daily:{topN:Infinity,col:r=>r[R.date],label:d=>fmtDate(d),blocks:[['Service Type Daily',R.st],['Super Category Daily',R.sc]]},
-  weekly:{topN:Infinity,col:r=>r[R.week],label:w=>String(w),blocks:[['Service Type Weekly',R.st],['Super Category Weekly',R.sc]]}
-};
+// ================= config =================
+// Keep DEFAULT_DIMS in sync with DIMS in update.py (only used by "Upload CSV" preview).
+const DEFAULT_DIMS=['zone','city_tier','lzn','pf_service_profile','service_type_bucket','mega_cat','analytic_super_category','logistic_carrier','brand_check'];
+const FIXED=['order_date','year_week_num_in_year'];
+const LABEL={zone:'Zone',city_tier:'City Tier',lzn:'LZN',pf_service_profile:'Service Profile',service_type_bucket:'Service Type',
+  mega_cat:'Mega Cat',analytic_super_category:'Super Category',logistic_carrier:'Logistic Carrier',brand_check:'Brand'};
+const BLOCK_ORDER=['service_type_bucket','analytic_super_category','mega_cat','zone','city_tier','lzn','logistic_carrier','brand_check','pf_service_profile'];
+const OPEN_DEFAULT=['service_type_bucket','analytic_super_category'];
+const PRETTY={a2d:'A2D',d2lpht:'D2 LPHT',spillage_sla:'Spillage SLA',buffer_sla:'Buffer SLA'};
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const fmtDate=d=>{const s=String(d);return `${MON[+s.slice(4,6)-1]} ${+s.slice(6,8)}, ${s.slice(0,4)}`};
+const VIEWS={
+  daily:{col:r=>r[0],label:fmtDate},
+  weekly:{col:r=>r[1],label:w=>String(w)}
+};
+const PAL=['#2874f0','#e8590c','#2f9e44','#9c36b5','#f08c00','#0c8599','#d6336c','#5f3dc4'];
 
-// ---------- state ----------
-const viewFromHash=()=>['weekly','charts'].includes(location.hash.slice(1))?location.hash.slice(1):'daily';
-let DATA=null, GEN='', view=viewFromHash(), gran='daily';
-const sel={sp:new Set(),sc:new Set(),mc:new Set(),app:new Set(),st:new Set(),wk:new Set()};
-let limit=Infinity;
-let metricsOn=new Set(METRICS.map(m=>m[0]));
+// ================= schema (set from data/index.json) =================
+let DIMS=[],MEAS=[],NM=0,MI0=0,U=-1,D8=-1,DX={},METRICS=[];
+function setSchema(s){
+  DIMS=s.dims;MEAS=s.meas;NM=MEAS.length;MI0=2+DIMS.length;
+  U=MEAS.indexOf('total_units');D8=MEAS.indexOf('d8_units');
+  DX={};DIMS.forEach((d,i)=>DX[d]=2+i);
+  const avg=[],pct=[];
+  MEAS.forEach((k,i)=>{
+    if(k==='total_units')return;
+    let m;
+    if(k==='sum_sla')m={id:'SLA',label:'SLA (avg days)',kind:'avg'};
+    else if(/^d\d+_units$/.test(k)){const n=k.match(/\d+/)[0];m={id:'D'+n,label:'D'+n+' %',kind:'pct'}}
+    else m={id:k.toUpperCase(),label:(PRETTY[k]||k)+' (avg per unit)',kind:'avg'};
+    m.i=i;(m.kind==='pct'?pct:avg).push(m);
+  });
+  METRICS=avg.concat(pct);
+  metricsOn=new Set(METRICS.map(m=>m.id));
+}
+const mv=(m,v)=>{const u=v[U];if(!u)return null;return m.kind==='avg'?v[m.i]/u:v[m.i]/u*100};
+const fmt=(m,x)=>x===null?'–':m.kind==='avg'?x.toFixed(1):x.toFixed(1)+'%';
+
+// ================= state =================
+let DATA=null,GEN='',MAN=null,LOCAL=false,view=viewFromHash(),gran='daily',limit=Infinity,histN=31;
+const SH=new Map();
+const sel={};            // filter selections keyed by dim / 'wk'
+let metricsOn=new Set(),openB=new Set(OPEN_DEFAULT);
+let LASTROWS=null,LASTCFG=null;
+const CS={};
 const $=s=>document.querySelector(s);
-const toast=t=>{const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',3500)};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const toast=t=>{const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',3500)};
+function viewFromHash(){const h=location.hash.slice(1);return ['weekly','charts'].includes(h)?h:'daily'}
 
-// ---------- data load ----------
-function setData(rows,gen){
-  DATA=rows;GEN=gen||'';
-  Object.values(sel).forEach(s=>s.clear());
-  buildFilters();render();
+// ================= loading =================
+function adapt(s,d){
+  if(s.dims.join()===DIMS.join()&&s.meas.join()===MEAS.join())return s.rows.map(r=>[d,...r]);
+  const dm=DIMS.map(k=>s.dims.indexOf(k)),mm=MEAS.map(k=>s.meas.indexOf(k)),nd=s.dims.length;
+  return s.rows.map(r=>{const o=[d,r[0]];dm.forEach(i=>o.push(i<0?'NA':r[1+i]));mm.forEach(i=>o.push(i<0?0:r[1+nd+i]));return o});
+}
+async function loadShards(){
+  const dates=histN==='all'?MAN.dates:MAN.dates.slice(-histN);
+  const need=dates.filter(d=>!SH.has(d));
+  let done=0;
+  const pool=Array.from({length:6},async()=>{
+    while(need.length){
+      const d=need.pop();
+      const r=await fetch(`data/${d}.json`);
+      if(!r.ok)throw new Error('Missing data/'+d+'.json');
+      SH.set(d,adapt(await r.json(),d));
+      toast(`Loading ${++done}/${done+need.length}…`);
+    }
+  });
+  await Promise.all(pool);
+  const rows=[];
+  for(const d of dates)for(const r of SH.get(d))rows.push(r);
+  setData(rows,MAN.generated,false);
 }
 async function loadDefault(){
   try{
-    if(window.__INLINE_DATA){const j=window.__INLINE_DATA;return setData(j.rows,j.generated)}
-    const r=await fetch('data.json',{cache:'no-cache'});if(!r.ok)throw 0;
-    const j=await r.json();setData(j.rows,j.generated);
+    const r=await fetch('data/index.json',{cache:'no-cache'});if(!r.ok)throw 0;
+    MAN=await r.json();setSchema(MAN);LOCAL=false;
+    await loadShards();$('#msg').style.display='none';
   }catch(e){DATA=null;render()}
 }
+function setData(rows,gen,reset=true){
+  DATA=rows;GEN=gen||'';
+  if(reset)Object.keys(sel).forEach(k=>delete sel[k]);
+  buildFilters();render();
+}
+$('#hist').onchange=async e=>{
+  if(LOCAL||!MAN)return toast('History applies to the published data only');
+  histN=e.target.value==='all'?'all':+e.target.value;
+  try{await loadShards();$('#msg').style.display='none'}catch(err){toast(err.message)}
+};
 
-// CSV parsing: no dependencies, handles quoted fields, aggregates while parsing
+// ---- Upload CSV (browser-only preview; large files are slow — use update.py for real loads)
 function splitLine(l){
   if(l.indexOf('"')<0)return l.split(',');
   const o=[];let c='',q=false;
@@ -134,10 +193,11 @@ function splitLine(l){
 }
 async function parseCsv(text){
   const lines=text.split(/\r?\n/);
-  const hdr=splitLine(lines[0]).map(h=>h.trim().replace(/^﻿/,''));
-  const need=['order_date','year_week_num_in_year',...DIMS,...NUMS];
-  const miss=need.filter(c=>!hdr.includes(c));
+  const hdr=splitLine(lines[0]).map(h=>h.trim().toLowerCase().replace(/^﻿/,''));
+  const miss=[...FIXED,'total_units'].filter(c=>!hdr.includes(c));
   if(miss.length)throw new Error('Missing columns: '+miss.join(', '));
+  const dims=[...new Set([...(MAN?MAN.dims:[]),...DEFAULT_DIMS])].filter(d=>hdr.includes(d));
+  const meas=hdr.filter(c=>c&&!FIXED.includes(c)&&!dims.includes(c)&&!DEFAULT_DIMS.includes(c));
   const ix=Object.fromEntries(hdr.map((h,i)=>[h,i]));
   const agg=new Map();
   const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};
@@ -145,72 +205,45 @@ async function parseCsv(text){
     if(!lines[i])continue;
     const f=splitLine(lines[i]);
     const d=n(f[ix.order_date]);if(!d)continue;
-    const key=[d|0,n(f[ix.year_week_num_in_year])|0,...DIMS.map(c=>(f[ix[c]]||'').trim()||'NA')];
+    const key=[d|0,n(f[ix.year_week_num_in_year])|0,...dims.map(c=>(f[ix[c]]||'').trim()||'NA')];
     const k=key.join('|');let a=agg.get(k);
-    if(!a){a={key,v:new Array(NUMS.length).fill(0)};agg.set(k,a)}
-    for(let j=0;j<NUMS.length;j++)a.v[j]+=n(f[ix[NUMS[j]]]);
+    if(!a){a={key,v:new Array(meas.length).fill(0)};agg.set(k,a)}
+    for(let j=0;j<meas.length;j++)a.v[j]+=n(f[ix[meas[j]]]);
     if(i%20000===0){toast(`Parsing… ${Math.round(i/lines.length*100)}%`);await new Promise(r=>setTimeout(r))}
   }
-  return [...agg.values()].map(a=>[...a.key,...a.v.map(Math.round)]);
+  return {dims,meas,rows:[...agg.values()].map(a=>[...a.key,...a.v.map(x=>Math.round(x*1e4)/1e4)])};
 }
 $('#up').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   try{
     toast('Reading '+f.name+'…');
-    const t=await f.text();
-    if(f.name.endsWith('.json')){const j=JSON.parse(t);setData(j.rows,j.generated)}
-    else setData(await parseCsv(t),new Date().toISOString().slice(0,19)+'Z (uploaded)');
-    toast('Loaded '+DATA.length.toLocaleString()+' aggregated rows');
+    const r=await parseCsv(await f.text());
+    LOCAL=true;setSchema({dims:r.dims,meas:r.meas});
+    setData(r.rows,new Date().toISOString().slice(0,19)+'Z (uploaded preview)');
+    toast('Loaded '+r.rows.length.toLocaleString()+' aggregated rows (preview only)');
   }catch(err){toast(err.message||'Failed to load file')}
   e.target.value='';
 };
-$('#exp').onclick=()=>{
-  if(!DATA)return;
-  const b=new Blob([JSON.stringify({generated:new Date().toISOString(),rows:DATA})],{type:'application/json'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='data.json';a.click();
-};
 
-// ---------- GitHub publish (token stays in this browser only) ----------
-const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-$('#cfg').onclick=()=>{
-  const guess=location.hostname.endsWith('github.io')?location.hostname.split('.')[0]+'/'+location.pathname.split('/')[1]:'';
-  const repo=prompt('GitHub repo (owner/name):',ls.get('gh_repo')||guess);if(!repo)return;
-  const tok=prompt('Personal access token (fine-grained, Contents: read & write, this repo only):',ls.get('gh_tok')||'');if(!tok)return;
-  ls.set('gh_repo',repo.trim());ls.set('gh_tok',tok.trim());toast('Saved');
-};
-$('#pub').onclick=async()=>{
-  const repo=ls.get('gh_repo'),tok=ls.get('gh_tok');
-  if(!DATA)return toast('Nothing to publish');
-  if(!repo||!tok)return toast('Click ⚙ GitHub Sync first');
-  try{
-    toast('Publishing…');
-    const url=`https://api.github.com/repos/${repo}/contents/data.json`;
-    const h={Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'};
-    const cur=await fetch(url,{headers:h});
-    const sha=cur.ok?(await cur.json()).sha:undefined;
-    const bytes=new TextEncoder().encode(JSON.stringify({generated:new Date().toISOString(),rows:DATA}));
-    let bin='';for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
-    const r=await fetch(url,{method:'PUT',headers:h,body:JSON.stringify({message:'Update data.json',content:btoa(bin),sha})});
-    if(!r.ok)throw new Error('GitHub: '+r.status+' '+((await r.json()).message||''));
-    toast('Published ✔ live in ~1 min');
-  }catch(e){toast(e.message)}
-};
-
-// ---------- filters ----------
+// ================= filters =================
+const FKEYS=()=>[...DIMS,'wk'];
+const flabel=k=>k==='wk'?'Week':(LABEL[k]||k);
 const optVals=k=>{
-  const idx={sp:R.sp,sc:R.sc,mc:R.mc,app:R.app,st:R.st,wk:R.week}[k];
+  const idx=k==='wk'?1:DX[k];
   const s=[...new Set(DATA.map(r=>r[idx]))];
   return k==='wk'?s.sort((a,b)=>b-a):s.sort();
 };
 function buildFilters(){
   const el=$('#filters');
   const open=[...el.querySelectorAll('details[open]')].map(d=>d.dataset.k);
-  el.innerHTML=FILTERS.map(([k,l])=>`<details class="ms${sel[k].size?' act':''}" data-k="${k}"${open.includes(k)?' open':''}>
-    <summary>${l}${sel[k].size?` (${sel[k].size})`:''}</summary>
-    <div class="pop"><div class="clr" data-clr="${k}">Clear</div>${optVals(k).map(v=>`<label><input type="checkbox" data-k="${k}" value="${esc(v)}"${sel[k].has(String(v))?' checked':''}>${esc(v)}</label>`).join('')}</div></details>`).join('')
-    +`<select id="lim" class="btn">${[['Infinity','All periods'],[7,'Last 7'],[14,'Last 14'],[30,'Last 30'],[60,'Last 60'],[90,'Last 90']].map(([v,l])=>`<option value="${v}"${String(limit)===String(v)?' selected':''}>${l}</option>`).join('')}</select>
-    <div class="chips">${METRICS.map(m=>`<span class="chip${metricsOn.has(m[0])?' on':''}" data-m="${m[0]}">${m[0]}</span>`).join('')}</div>`;
+  const order=[...BLOCK_ORDER.filter(k=>DIMS.includes(k)),...DIMS.filter(k=>!BLOCK_ORDER.includes(k)),'wk'];
+  el.innerHTML=order.map(k=>{const S=sel[k]||(sel[k]=new Set());
+    return `<details class="ms${S.size?' act':''}" data-k="${k}"${open.includes(k)?' open':''}>
+    <summary>${flabel(k)}${S.size?` (${S.size})`:''}</summary>
+    <div class="pop"><div class="clr" data-clr="${k}">Clear</div>${optVals(k).map(v=>`<label><input type="checkbox" data-k="${k}" value="${esc(v)}"${S.has(String(v))?' checked':''}>${esc(v)}</label>`).join('')}</div></details>`}).join('')
+    +`<select id="lim" class="btn">${[['Infinity','All periods'],[7,'Last 7'],[14,'Last 14'],[30,'Last 30'],[60,'Last 60'],[90,'Last 90']].map(([v,l])=>`<option value="${v}"${String(limit)===String(v)?' selected':''}>${l}</option>`).join('')}</select>`;
+  $('#chips').innerHTML=METRICS.map(m=>`<span class="chip${metricsOn.has(m.id)?' on':''}" data-m="${m.id}">${m.id}</span>`).join('');
 }
 $('#filters').addEventListener('change',e=>{
   const t=e.target;
@@ -222,197 +255,192 @@ $('#filters').addEventListener('change',e=>{
 $('#filters').addEventListener('click',e=>{
   const c=e.target.dataset;
   if(c.clr){sel[c.clr].clear();buildFilters();render()}
-  if(c.m){metricsOn.has(c.m)?metricsOn.delete(c.m):metricsOn.add(c.m);buildFilters();render()}
+});
+$('#chips').addEventListener('click',e=>{
+  const m=e.target.dataset.m;if(!m)return;
+  metricsOn.has(m)?metricsOn.delete(m):metricsOn.add(m);buildFilters();render();
 });
 document.addEventListener('click',e=>{if(!e.target.closest('details.ms'))document.querySelectorAll('details.ms[open]').forEach(d=>d.open=false)});
-
-// ---------- tables ----------
-function metricVal(m,v){
-  const u=v[1];if(!u)return null;
-  return m[2]===null?v[0]/u:v[m[2]]/u*100;
-}
-const fmt=(m,x)=>x===null?'–':m[2]===null?x.toFixed(1):x.toFixed(1)+'%';
 function filtered(){
-  const f=[[R.sp,sel.sp],[R.sc,sel.sc],[R.mc,sel.mc],[R.app,sel.app],[R.st,sel.st],[R.week,sel.wk]].filter(x=>x[1].size);
+  const f=FKEYS().filter(k=>sel[k]&&sel[k].size).map(k=>[k==='wk'?1:DX[k],sel[k]]);
   return f.length?DATA.filter(r=>f.every(([i,s])=>s.has(String(r[i])))):DATA;
 }
-function table(rows,cfg,dimIdx,m){
-  // cols: latest N periods
-  const cols=[...new Set(rows.map(cfg.col))].sort((a,b)=>b-a).slice(0,limit);
-  const cs=new Set(cols);
-  const cells=new Map(),tot=new Map();
+
+// ================= aggregation + tables =================
+function aggAll(rows,cfg,di){
+  const all=[...new Set(rows.map(cfg.col))].sort((a,b)=>a-b);
+  const cols=all.slice(-limit),cs=new Set(cols);
+  const cells=new Map(),tot=new Map(),units=new Map();
   for(const r of rows){
     const c=cfg.col(r);if(!cs.has(c))continue;
-    const rk=r[dimIdx];
-    let m1=cells.get(rk);if(!m1){m1=new Map();cells.set(rk,m1)}
-    let a=m1.get(c);if(!a){a=new Array(8).fill(0);m1.set(c,a)}
-    let t=tot.get(c);if(!t){t=new Array(8).fill(0);tot.set(c,t)}
-    for(let j=0;j<8;j++){a[j]+=r[R.v+j];t[j]+=r[R.v+j]}
+    const k=r[di];
+    let m1=cells.get(k);if(!m1){m1=new Map();cells.set(k,m1)}
+    let a=m1.get(c);if(!a){a=new Array(NM).fill(0);m1.set(c,a)}
+    let t=tot.get(c);if(!t){t=new Array(NM).fill(0);tot.set(c,t)}
+    for(let j=0;j<NM;j++){const x=r[MI0+j];a[j]+=x;t[j]+=x}
+    units.set(k,(units.get(k)||0)+r[MI0+U]);
   }
-  const val=(a)=>a?metricVal(m,a):null;
-  // sort rows by latest column that has any data
-  const lead=cols.find(c=>[...cells.values()].some(x=>val(x.get(c))>0));
-  const names=[...cells.keys()].sort((a,b)=>(val(cells.get(b).get(lead))||0)-(val(cells.get(a).get(lead))||0)||String(a).localeCompare(b));
-  // heat scale
+  return {cols,cells,tot,units};
+}
+function table(A,cfg,label,m){
+  const cols=[...A.cols].reverse();
+  const val=a=>a?mv(m,a):null;
+  const lead=cols.find(c=>[...A.cells.values()].some(x=>val(x.get(c))>0));
+  const names=[...A.cells.keys()].sort((a,b)=>(val(A.cells.get(b).get(lead))||0)-(val(A.cells.get(a).get(lead))||0)||String(a).localeCompare(b));
   let lo=Infinity,hi=-Infinity;
-  for(const x of cells.values())for(const a of x.values()){const v=val(a);if(v!==null&&(v>0)){lo=Math.min(lo,v);hi=Math.max(hi,v)}}
-  const bad=m[2]===null; // SLA: high = bad
+  for(const x of A.cells.values())for(const a of x.values()){const v=val(a);if(v!==null&&v>0){lo=Math.min(lo,v);hi=Math.max(hi,v)}}
+  const bad=m.kind==='avg';
   const shade=v=>{
     if(v===null||!(hi>lo)||v<=0)return'';
     const t=(v-lo)/(hi-lo),good=bad?1-t:t;
     const c=good>.5?'40,160,90':'220,70,70',a=(Math.abs(good-.5)*2*.32).toFixed(2);
     return ` style="background:rgba(${c},${a})"`;
   };
-  const head=`<tr><th>${dimIdx===R.st?'service_type':'analytic_super_category'}</th>${cols.map(c=>`<th>${cfg.label(c)}</th>`).join('')}</tr>`;
-  const body=names.map(n=>`<tr><td title="${esc(n)}">${esc(n)}</td>${cols.map(c=>{const v=val(cells.get(n).get(c));return `<td${shade(v)}>${fmt(m,v)}</td>`}).join('')}</tr>`).join('');
-  const gt=`<tr class="gt"><td>Grand total</td>${cols.map(c=>`<td>${fmt(m,val(tot.get(c)))}</td>`).join('')}</tr>`;
+  const head=`<tr><th>${esc(label)}</th>${cols.map(c=>`<th>${cfg.label(c)}</th>`).join('')}</tr>`;
+  const body=names.map(n=>`<tr><td title="${esc(n)}">${esc(n)}</td>${cols.map(c=>{const v=val(A.cells.get(n).get(c));return `<td${shade(v)}>${fmt(m,v)}</td>`}).join('')}</tr>`).join('');
+  const gt=`<tr class="gt"><td>Grand total</td>${cols.map(c=>`<td>${fmt(m,val(A.tot.get(c)))}</td>`).join('')}</tr>`;
   return `<div class="tw"><table>${head}${body}${gt}</table></div>`;
 }
+
+// ================= render =================
 function render(){
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v===view));
-  $('#asof').textContent=GEN?'Data: '+GEN.replace('T',' ').replace(/\+00:00$/,'Z'):'';
+  $('#asof').textContent=GEN?'Data: '+GEN.replace('T',' ').replace(/(\+00:00|Z)$/,'Z'):'';
   const main=$('#main');
-  if(!DATA){main.innerHTML='<div class="empty" id="drop">No data loaded.<br>Click <b>📂 Upload CSV</b> and choose the SLA raw-data CSV.</div>';return}
+  if(!DATA){main.innerHTML='<div class="empty">No data loaded.<br>Publish <b>data/index.json</b> to the repo, or click <b>📂 Upload CSV</b> to preview a file.</div>';return}
   const rows=filtered();
   if(!rows.length){main.innerHTML='<div class="empty">No rows match the filters.</div>';return}
-  document.body.classList.toggle('charts',view==='charts');
+  const keys=[...BLOCK_ORDER.filter(k=>DIMS.includes(k)),...DIMS.filter(k=>!BLOCK_ORDER.includes(k))];
+  LASTROWS=rows;
+  let head='';
   if(view==='charts'){
     if(!window.Chart){main.innerHTML='<div class="empty">Charts need the Chart.js library (cdnjs.cloudflare.com), which could not be loaded.</div>';return}
-    const cfg=VIEWS[gran];LASTROWS=rows;LASTCFG=cfg;
-    main.innerHTML=`<div class="ctl" style="margin-top:12px"><b>View by</b>
+    LASTCFG=VIEWS[gran];
+    head=`<div class="ctl" style="margin-top:12px"><b>View by</b>
       <select data-g="1"><option value="daily"${gran==='daily'?' selected':''}>Daily</option><option value="weekly"${gran==='weekly'?' selected':''}>Weekly</option></select></div>
-      <div id="top" class="top"></div>`+
-      cfg.blocks.map(([title,idx])=>`<section><h2>${title.replace(/ (Daily|Weekly)$/,'')}</h2>${chartBox(idx)}</section>`).join('');
-    drawKpi();document.querySelectorAll('.cc').forEach(drawBlock);
-    return;
-  }
-  const cfg=VIEWS[view];
-  main.innerHTML=cfg.blocks.map(([title,idx])=>`<section><h2>${title}</h2>${
-    METRICS.filter(m=>metricsOn.has(m[0])).map(m=>`<h3>${m[1]}</h3>${table(rows,cfg,idx,m)}`).join('')}</section>`).join('');
+      <div id="top" class="top"></div>`;
+  }else LASTCFG=VIEWS[view];
+  const sfx=view==='charts'?'':(view==='daily'?' — Daily':' — Weekly');
+  main.innerHTML=head+keys.map(k=>`<details class="blk" data-k="${k}"${openB.has(k)?' open':''}><summary>${flabel(k)}${sfx}</summary><div class="bc"></div></details>`).join('');
+  if(view==='charts')drawKpi();
+  main.querySelectorAll('details.blk[open]').forEach(fillBlock);
 }
+function fillBlock(det){
+  const k=det.dataset.k,bc=det.querySelector('.bc');
+  if(view==='charts'){bc.innerHTML=chartBox(k);drawBlock(bc.firstElementChild)}
+  else{
+    const A=aggAll(LASTROWS,LASTCFG,DX[k]);
+    bc.innerHTML=METRICS.filter(m=>metricsOn.has(m.id)).map(m=>`<h3>${m.label}</h3>${table(A,LASTCFG,flabel(k),m)}`).join('');
+  }
+}
+$('#main').addEventListener('toggle',e=>{
+  const det=e.target;if(!det.classList||!det.classList.contains('blk')||!DATA)return;
+  const k=det.dataset.k,bc=det.querySelector('.bc');
+  if(det.open){openB.add(k);if(!bc.children.length)fillBlock(det)}
+  else{openB.delete(k);const b=bc.firstElementChild;if(b&&b._c)b._c.forEach(c=>c.destroy());bc.innerHTML=''}
+},true);
+$('#main').addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.g){gran=t.value;return render()}
+  const c=t.dataset.c;if(!c)return;
+  const box=t.closest('.cc'),st=CS[box.dataset.k];
+  if(c==='h')st.h=t.checked;
+  else if(c==='n')st.n=t.value==='all'?'all':+t.value;
+  else if(c==='p')st.p=+t.value;
+  else st.m=t.value;
+  drawBlock(box);
+});
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{view=t.dataset.v;location.hash=view;render()});
+addEventListener('hashchange',()=>{view=viewFromHash();render()});
 
-// ---------- charts ----------
-let LASTROWS=null,LASTCFG=null;
-const CS={};
-const PAL=['#2874f0','#e8590c','#2f9e44','#9c36b5','#f08c00','#0c8599','#d6336c','#5f3dc4'];
-const chartBox=idx=>`<div class="cc" data-b="${idx}">
+// ================= charts =================
+const chartBox=k=>`<div class="cc" data-k="${k}">
   <div class="cbox"><div class="ctl"><b>Trend</b>
-    <select data-c="m">${METRICS.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select>
+    <select data-c="m">${METRICS.map(m=>`<option value="${m.id}">${m.label}</option>`).join('')}</select>
     <select data-c="n"><option value="8">Top 8 by units</option><option value="all">All</option></select>
     <label><input type="checkbox" data-c="h" checked> hide incomplete periods</label></div>
     <div class="cw"><canvas></canvas></div></div>
   <div class="cbox"><div class="ctl"><b>Compare on</b><select data-c="p"></select></div>
     <div class="cw" data-bar><canvas></canvas></div></div></div>`;
-function aggAll(rows,cfg,dimIdx){
-  const all=[...new Set(rows.map(cfg.col))].sort((a,b)=>a-b);
-  const cols=all.slice(-limit),cs=new Set(cols);
-  const cells=new Map(),tot=new Map(),units=new Map();
-  for(const r of rows){
-    const c=cfg.col(r);if(!cs.has(c))continue;
-    const k=r[dimIdx];
-    let m1=cells.get(k);if(!m1){m1=new Map();cells.set(k,m1)}
-    let a=m1.get(c);if(!a){a=new Array(8).fill(0);m1.set(c,a)}
-    let t=tot.get(c);if(!t){t=new Array(8).fill(0);tot.set(c,t)}
-    for(let j=0;j<8;j++){a[j]+=r[R.v+j];t[j]+=r[R.v+j]}
-    units.set(k,(units.get(k)||0)+r[R.v+1]);
-  }
-  return {cols,cells,tot,units};
-}
-// "complete" = D8% has reached ~normal level (recent periods are still maturing and would drag lines down)
+// "complete" = D8% reached ~normal level (recent periods still mature and would drag lines down)
 function completeCols(A){
-  const d8=c=>{const t=A.tot.get(c);return t[1]?t[7]/t[1]:0};
+  if(D8<0||U<0)return {okCols:A.cols,lastOk:A.cols[A.cols.length-1]};
+  const d8=c=>{const t=A.tot.get(c);return t[U]?t[D8]/t[U]:0};
   const sorted=A.cols.map(d8).sort((a,b)=>a-b);
   const ref=sorted.length?sorted[Math.floor(.9*(sorted.length-1))]:0;
   const okCols=A.cols.filter(c=>d8(c)>=.85*ref&&d8(c)>0);
-  const lastOk=okCols.length?okCols[okCols.length-1]:A.cols[A.cols.length-1];
-  return {okCols,lastOk};
+  return {okCols,lastOk:okCols.length?okCols[okCols.length-1]:A.cols[A.cols.length-1]};
 }
 function drawKpi(){
   const el=$('#top');if(!el)return;
-  const cfg=LASTCFG,A=aggAll(LASTROWS,cfg,R.st);
+  const cfg=LASTCFG,dk=DIMS.includes('service_type_bucket')?'service_type_bucket':DIMS[0];
+  const A=aggAll(LASTROWS,cfg,DX[dk]);
   const {okCols,lastOk}=completeCols(A);
   const i=okCols.indexOf(lastOk),prev=i>0?okCols[i-1]:null;
-  const M=k=>METRICS.find(m=>m[0]===k);
-  const val=(c,k)=>c==null?null:metricVal(M(k),A.tot.get(c));
-  const items=[['Avg SLA (days)','SLA','down'],['D2 %','D2','up'],['D4 %','D4','up'],['D6 %','D6','up'],['D8 %','D8','up']];
-  const cards=items.map(([l,k,good])=>{
-    const v=val(lastOk,k),p=val(prev,k),d=v!=null&&p!=null?v-p:null;
-    const sfx=k==='SLA'?'':'%';
+  const M=id=>METRICS.find(m=>m.id===id);
+  const val=(c,m)=>c==null?null:mv(m,A.tot.get(c));
+  const cards=[['SLA','down'],['D2','up'],['D4','up'],['D6','up'],['D8','up']].filter(([id])=>M(id)).map(([id,good])=>{
+    const m=M(id),v=val(lastOk,m),p=val(prev,m),d=v!=null&&p!=null?v-p:null;
     const cls=d==null||Math.abs(d)<.05?'':((good==='up')===(d>0)?'up':'dn');
-    return `<div class="kpi"><div class="kl">${l}</div><div class="kv">${v==null?'–':v.toFixed(1)+sfx}</div>
-      <div class="kd ${cls}">${d==null?'':(d>0?'▲ ':'▼ ')+Math.abs(d).toFixed(1)+(k==='SLA'?' d':' pp')} <span>vs ${prev?cfg.label(prev):'–'}</span></div></div>`}).join('');
-  const u=A.tot.get(lastOk)?A.tot.get(lastOk)[1]:0,pu=prev?A.tot.get(prev)[1]:0;
-  const ud=pu?(u-pu)/pu*100:null;
+    return `<div class="kpi"><div class="kl">${m.label.replace(' (avg days)',' (days)')}</div><div class="kv">${fmt(m,v)}</div>
+      <div class="kd ${cls}">${d==null?'':(d>0?'▲ ':'▼ ')+Math.abs(d).toFixed(1)+(m.kind==='avg'?' d':' pp')} <span>vs ${prev?cfg.label(prev):'–'}</span></div></div>`}).join('');
+  const u=A.tot.get(lastOk)[U],pu=prev?A.tot.get(prev)[U]:0,ud=pu?(u-pu)/pu*100:null;
   el.innerHTML=`<div class="kpis">${cards}<div class="kpi"><div class="kl">Units</div>
     <div class="kv">${new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(u)}</div>
     <div class="kd">${ud==null?'':(ud>0?'▲ ':'▼ ')+Math.abs(ud).toFixed(1)+'%'} <span>vs ${prev?cfg.label(prev):'–'}</span></div></div></div>
     <div class="kmeta">Latest complete ${cfg.label(lastOk)} — newer periods are still maturing</div>
-    <div class="cbox mix"><div class="ctl"><b>Units mix by service type</b></div><div class="cw"><canvas></canvas></div></div>`;
+    <div class="cbox mix"><div class="ctl"><b>Units mix by ${esc(flabel(dk)).toLowerCase()}</b></div><div class="cw"><canvas></canvas></div></div>`;
   const names=[...A.cells.keys()].sort((a,b)=>A.units.get(b)-A.units.get(a));
   const cs=getComputedStyle(document.documentElement);
   Chart.defaults.color=cs.getPropertyValue('--mute').trim();
   if(el._c)el._c.destroy();
   el._c=new Chart(el.querySelector('canvas'),{type:'doughnut',data:{labels:names,datasets:[{
-    data:names.map(n=>{const a=A.cells.get(n).get(lastOk);return a?a[1]:0}),
+    data:names.map(n=>{const a=A.cells.get(n).get(lastOk);return a?a[U]:0}),
     backgroundColor:names.map((_,j)=>PAL[j%PAL.length]),borderColor:cs.getPropertyValue('--card').trim()}]},
     options:{responsive:true,maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'right',labels:{boxWidth:10}}}}});
 }
 function drawBlock(box){
-  const idx=+box.dataset.b;
-  const st=CS[idx]||(CS[idx]={m:'SLA',n:8,h:true,p:null});
-  const m=METRICS.find(x=>x[0]===st.m),cfg=LASTCFG;
-  const A=aggAll(LASTROWS,cfg,idx);
+  const k=box.dataset.k,di=DX[k];
+  const st=CS[k]||(CS[k]={m:'SLA',n:8,h:true,p:null});
+  if(!METRICS.some(x=>x.id===st.m))st.m=METRICS[0].id;
+  const m=METRICS.find(x=>x.id===st.m),cfg=LASTCFG;
+  const A=aggAll(LASTROWS,cfg,di);
   const {lastOk}=completeCols(A);
   const cs=getComputedStyle(document.documentElement);
   Chart.defaults.color=cs.getPropertyValue('--mute').trim();
   Chart.defaults.borderColor=cs.getPropertyValue('--line').trim();
-  const pct=m[2]===null?'':'%';
+  const pct=m.kind==='pct'?'%':'';
   (box._c||[]).forEach(c=>c.destroy());box._c=[];
-  // controls
   box.querySelector('[data-c=m]').value=st.m;
   box.querySelector('[data-c=n]').value=String(st.n);
   box.querySelector('[data-c=h]').checked=st.h;
   const sp=box.querySelector('[data-c=p]');
   if(!A.cols.includes(st.p))st.p=lastOk;
   sp.innerHTML=[...A.cols].reverse().map(c=>`<option value="${c}"${c===st.p?' selected':''}>${cfg.label(c)}</option>`).join('');
-  // trend
   const tc=st.h?A.cols.filter(c=>c<=lastOk):A.cols;
   let names=[...A.cells.keys()].sort((a,b)=>A.units.get(b)-A.units.get(a));
   if(st.n!=='all')names=names.slice(0,+st.n);
   const ds=names.map((n,i)=>({label:n,borderColor:PAL[i%PAL.length],backgroundColor:PAL[i%PAL.length],
     borderWidth:1.8,pointRadius:0,pointHitRadius:8,tension:.2,spanGaps:true,
-    data:tc.map(c=>{const a=A.cells.get(n).get(c);return a?metricVal(m,a):null})}));
+    data:tc.map(c=>{const a=A.cells.get(n).get(c);return a?mv(m,a):null})}));
   ds.push({label:'Grand total',borderColor:'#868e96',backgroundColor:'#868e96',borderDash:[6,4],borderWidth:2.4,
-    pointRadius:0,pointHitRadius:8,tension:.2,data:tc.map(c=>metricVal(m,A.tot.get(c)))});
-  const fmtv=v=>v==null?'–':v.toFixed(1)+pct;
+    pointRadius:0,pointHitRadius:8,tension:.2,data:tc.map(c=>mv(m,A.tot.get(c)))});
+  const fv=v=>v==null?'–':v.toFixed(1)+pct;
   box._c.push(new Chart(box.querySelector('.cw canvas'),{type:'line',data:{labels:tc.map(cfg.label),datasets:ds},options:{
     responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    plugins:{legend:{position:'bottom',labels:{boxWidth:10}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmtv(c.parsed.y)}`}}},
+    plugins:{legend:{position:'bottom',labels:{boxWidth:10}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fv(c.parsed.y)}`}}},
     scales:{x:{grid:{display:false},ticks:{maxTicksLimit:12,maxRotation:0}},y:{beginAtZero:true,ticks:{callback:v=>v+pct}}}}}));
-  // ranked bars for chosen period
-  const rowsB=[...A.cells.keys()].map(n=>[n,A.cells.get(n).get(st.p)]).filter(x=>x[1]&&x[1][1]>0)
-    .map(([n,a])=>[n,metricVal(m,a),a[1]]).sort((a,b)=>b[1]-a[1]);
+  const rowsB=[...A.cells.keys()].map(n=>[n,A.cells.get(n).get(st.p)]).filter(x=>x[1]&&x[1][U]>0)
+    .map(([n,a])=>[n,mv(m,a),a[U]]).sort((a,b)=>b[1]-a[1]);
   const bw=box.querySelector('[data-bar]');
   bw.style.height=Math.max(240,rowsB.length*22+50)+'px';
   box._c.push(new Chart(bw.querySelector('canvas'),{type:'bar',data:{labels:rowsB.map(x=>x[0]),
     datasets:[{data:rowsB.map(x=>x[1]),backgroundColor:cs.getPropertyValue('--acc').trim(),borderRadius:3}]},options:{
     indexAxis:'y',responsive:true,maintainAspectRatio:false,
-    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${m[0]}: ${fmtv(c.parsed.x)}`,afterLabel:c=>'Units: '+rowsB[c.dataIndex][2].toLocaleString()}}},
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${m.id}: ${fv(c.parsed.x)}`,afterLabel:c=>'Units: '+rowsB[c.dataIndex][2].toLocaleString()}}},
     scales:{x:{beginAtZero:true,ticks:{callback:v=>v+pct}},y:{grid:{display:false},ticks:{autoSkip:false}}}}}));
 }
-$('#main').addEventListener('change',e=>{
-  const c=e.target.dataset.c;if(!c)return;
-  const box=e.target.closest('.cc'),st=CS[+box.dataset.b];
-  const v=e.target.value;
-  if(c==='h')st.h=e.target.checked;
-  else if(c==='n')st.n=v==='all'?'all':+v;
-  else if(c==='p')st.p=+v;
-  else st.m=v;
-  drawBlock(box);
-});
-document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{view=t.dataset.v;location.hash=view;render()});
-addEventListener('hashchange',()=>{view=viewFromHash();render()});
-$('#main').addEventListener('change',e=>{if(e.target.dataset.g){gran=e.target.value;render()}});
+
 // drag & drop
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f){$('#file').files=e.dataTransfer.files;$('#file').onchange({target:$('#file')})}});
